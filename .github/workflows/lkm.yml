@@ -39,30 +39,39 @@ jobs:
     steps:
       - name: Check upstream Actions CI runs
         id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+
+          gh_api() {
+            curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "$1"
+          }
 
           # 1. Resolve latest successful Actions CI SHA for KernelSU
           KSU_BRANCH="${{ github.event.inputs.ksu_branch || 'main' }}"
           KSU_RUN_ID="${{ github.event.inputs.ksu_run_id || '' }}"
           if [ -n "${KSU_RUN_ID}" ]; then
-            KSU_SHA=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/actions/runs/${KSU_RUN_ID}" | jq -r '.head_sha')
+            KSU_SHA=$(gh_api "https://api.github.com/repos/tiann/KernelSU/actions/runs/${KSU_RUN_ID}" | jq -r '.head_sha')
           else
-            KSU_SHA=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/actions/runs?branch=${KSU_BRANCH}&status=success&per_page=1" | jq -r '.workflow_runs[0].head_sha // empty')
+            KSU_SHA=$(gh_api "https://api.github.com/repos/tiann/KernelSU/actions/runs?branch=${KSU_BRANCH}&status=success&per_page=1" | jq -r '.workflow_runs[0].head_sha // empty')
             if [ -z "${KSU_SHA}" ]; then
-              KSU_SHA=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/commits/${KSU_BRANCH}" | jq -r '.sha')
+              KSU_SHA=$(gh_api "https://api.github.com/repos/tiann/KernelSU/commits/${KSU_BRANCH}" | jq -r '.sha')
             fi
           fi
 
           # 2. Resolve latest successful Actions CI SHA for KernelSU-Next
-          KSUN_BRANCH="${{ github.event.inputs.ksun_branch || 'next' }}"
+          KSUN_BRANCH="${{ github.event.inputs.ksun_branch || 'dev' }}"
           KSUN_RUN_ID="${{ github.event.inputs.ksun_run_id || '' }}"
           if [ -n "${KSUN_RUN_ID}" ]; then
-            KSUN_SHA=$(curl -fsSL "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/actions/runs/${KSUN_RUN_ID}" | jq -r '.head_sha')
+            KSUN_SHA=$(gh_api "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/actions/runs/${KSUN_RUN_ID}" | jq -r '.head_sha')
           else
-            KSUN_SHA=$(curl -fsSL "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/actions/runs?branch=${KSUN_BRANCH}&status=success&per_page=1" | jq -r '.workflow_runs[0].head_sha // empty')
+            KSUN_SHA=$(gh_api "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/actions/runs?branch=${KSUN_BRANCH}&status=success&per_page=1" | jq -r '.workflow_runs[0].head_sha // empty')
             if [ -z "${KSUN_SHA}" ]; then
-              KSUN_SHA=$(curl -fsSL "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/commits/${KSUN_BRANCH}" | jq -r '.sha')
+              KSUN_SHA=$(gh_api "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/commits/${KSUN_BRANCH}" | jq -r '.sha')
             fi
           fi
 
@@ -75,7 +84,9 @@ jobs:
           KSUN_SHORT="${KSUN_SHA:0:7}"
 
           # 3. Fetch latest release info from this repo (tag format: ksu_lkm-<ksu_short>-<ksun_short>)
-          REL_JSON=$(curl -sSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+          REL_JSON=$(curl -sSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/releases/latest" || echo "{}")
           LATEST_TAG=$(jq -r '.tag_name // ""' <<< "${REL_JSON}")
           PREV_KSU_URL=$(jq -r '([.assets[]? | select(.name == "kernelsu.ko") | .browser_download_url][0]) // ""' <<< "${REL_JSON}")
