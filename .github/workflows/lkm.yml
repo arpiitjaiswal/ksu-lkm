@@ -188,13 +188,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
            name: kernelsu-${{ needs.check-updates.outputs.ksu_sha }}
-           path: out/kernelsu.ko
+           path: **/kernelsu.ko
 
       - name: Upload KernelSU-Next Artifact
         uses: actions/upload-artifact@v4
         with:
            name: kernelsu-next-${{ needs.check-updates.outputs.ksun_sha }}
-           path: out/kernelsu_next.ko
+           path: **/kernelsu_next.ko
 
       - name: Upload output to Github Releases
         uses: ncipollo/release-action@v1
