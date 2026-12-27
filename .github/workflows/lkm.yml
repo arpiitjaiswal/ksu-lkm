@@ -12,9 +12,9 @@ on:
         required: false
         default: ""
       ksun_branch:
-        description: "KernelSU-Next branch (e.g. next or dev)"
+        description: "KernelSU-Next branch (e.g. dev)"
         required: false
-        default: "next"
+        default: "dev"
       ksun_run_id:
         description: "Optional: specific KernelSU-Next Actions run ID"
         required: false
