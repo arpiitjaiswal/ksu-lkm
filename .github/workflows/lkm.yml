@@ -23,7 +23,108 @@ on:
     - cron: '0 * * * *'
 
 jobs:
+  check-updates:
+    runs-on: ubuntu-latest
+    outputs:
+      build_ksu: ${{ steps.check.outputs.build_ksu }}
+      build_ksun: ${{ steps.check.outputs.build_ksun }}
+      should_run: ${{ steps.check.outputs.should_run }}
+      ksu_sha: ${{ steps.check.outputs.ksu_sha }}
+      ksu_short: ${{ steps.check.outputs.ksu_short }}
+      ksun_sha: ${{ steps.check.outputs.ksun_sha }}
+      ksun_short: ${{ steps.check.outputs.ksun_short }}
+      prev_ksu_url: ${{ steps.check.outputs.prev_ksu_url }}
+      prev_ksun_url: ${{ steps.check.outputs.prev_ksun_url }}
+
+    steps:
+      - name: Check upstream Actions CI runs
+        id: check
+        run: |
+          set -euo pipefail
+
+          # 1. Resolve latest successful Actions CI SHA for KernelSU
+          KSU_BRANCH="${{ github.event.inputs.ksu_branch || 'main' }}"
+          KSU_RUN_ID="${{ github.event.inputs.ksu_run_id || '' }}"
+          if [ -n "${KSU_RUN_ID}" ]; then
+            KSU_SHA=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/actions/runs/${KSU_RUN_ID}" | jq -r '.head_sha')
+          else
+            KSU_SHA=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/actions/runs?branch=${KSU_BRANCH}&status=success&per_page=1" | jq -r '.workflow_runs[0].head_sha // empty')
+            if [ -z "${KSU_SHA}" ]; then
+              KSU_SHA=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/commits/${KSU_BRANCH}" | jq -r '.sha')
+            fi
+          fi
+
+          # 2. Resolve latest successful Actions CI SHA for KernelSU-Next
+          KSUN_BRANCH="${{ github.event.inputs.ksun_branch || 'next' }}"
+          KSUN_RUN_ID="${{ github.event.inputs.ksun_run_id || '' }}"
+          if [ -n "${KSUN_RUN_ID}" ]; then
+            KSUN_SHA=$(curl -fsSL "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/actions/runs/${KSUN_RUN_ID}" | jq -r '.head_sha')
+          else
+            KSUN_SHA=$(curl -fsSL "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/actions/runs?branch=${KSUN_BRANCH}&status=success&per_page=1" | jq -r '.workflow_runs[0].head_sha // empty')
+            if [ -z "${KSUN_SHA}" ]; then
+              KSUN_SHA=$(curl -fsSL "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/commits/${KSUN_BRANCH}" | jq -r '.sha')
+            fi
+          fi
+
+          if [ -z "${KSU_SHA}" ] || [ "${KSU_SHA}" = "null" ] || [ -z "${KSUN_SHA}" ] || [ "${KSUN_SHA}" = "null" ]; then
+            echo "Failed to resolve upstream CI commit SHAs"
+            exit 1
+          fi
+
+          KSU_SHORT="${KSU_SHA:0:7}"
+          KSUN_SHORT="${KSUN_SHA:0:7}"
+
+          # 3. Fetch latest release info from this repo (tag format: ksu_lkm-<ksu_short>-<ksun_short>)
+          REL_JSON=$(curl -sSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/latest" || echo "{}")
+          LATEST_TAG=$(jq -r '.tag_name // ""' <<< "${REL_JSON}")
+          PREV_KSU_URL=$(jq -r '([.assets[]? | select(.name == "kernelsu.ko") | .browser_download_url][0]) // ""' <<< "${REL_JSON}")
+          PREV_KSUN_URL=$(jq -r '([.assets[]? | select(.name == "kernelsu_next.ko") | .browser_download_url][0]) // ""' <<< "${REL_JSON}")
+
+          OLD_KSU=""
+          OLD_KSUN=""
+          if [[ "${LATEST_TAG}" =~ ^ksu_lkm-([0-9a-f]+)-([0-9a-f]+)$ ]]; then
+            OLD_KSU="${BASH_REMATCH[1]}"
+            OLD_KSUN="${BASH_REMATCH[2]}"
+          fi
+
+          echo "Latest release tag: ${LATEST_TAG:-none}"
+          echo "KernelSU: ${OLD_KSU:-none} -> ${KSU_SHORT}"
+          echo "KernelSU-Next: ${OLD_KSUN:-none} -> ${KSUN_SHORT}"
+
+          BUILD_KSU=false
+          BUILD_KSUN=false
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            BUILD_KSU=true
+            BUILD_KSUN=true
+          else
+            if [ "${KSU_SHORT}" != "${OLD_KSU}" ] || [ -z "${PREV_KSU_URL}" ]; then
+              BUILD_KSU=true
+            fi
+            if [ "${KSUN_SHORT}" != "${OLD_KSUN}" ] || [ -z "${PREV_KSUN_URL}" ]; then
+              BUILD_KSUN=true
+            fi
+          fi
+
+          SHOULD_RUN=false
+          if [ "${BUILD_KSU}" = "true" ] || [ "${BUILD_KSUN}" = "true" ]; then
+            SHOULD_RUN=true
+          fi
+
+          echo "build_ksu=${BUILD_KSU}" >> "$GITHUB_OUTPUT"
+          echo "build_ksun=${BUILD_KSUN}" >> "$GITHUB_OUTPUT"
+          echo "should_run=${SHOULD_RUN}" >> "$GITHUB_OUTPUT"
+          echo "ksu_sha=${KSU_SHA}" >> "$GITHUB_OUTPUT"
+          echo "ksu_short=${KSU_SHORT}" >> "$GITHUB_OUTPUT"
+          echo "ksun_sha=${KSUN_SHA}" >> "$GITHUB_OUTPUT"
+          echo "ksun_short=${KSUN_SHORT}" >> "$GITHUB_OUTPUT"
+          echo "prev_ksu_url=${PREV_KSU_URL}" >> "$GITHUB_OUTPUT"
+          echo "prev_ksun_url=${PREV_KSUN_URL}" >> "$GITHUB_OUTPUT"
+
   lkm-builder:
+    needs: check-updates
+    if: ${{ needs.check-updates.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     container:
       image: fedora:latest
@@ -33,49 +134,15 @@ jobs:
         run: |
           sudo dnf install gcc clang lld repo bc flex openssl3-devel openssl3-devel-engine wget tar zstd bsdtar file rsync zip bison which git jq perl -y
 
-      - name: Resolve KSU & KSUN CI Commits
-        id: ref
-        run: |
-          set -euo pipefail
-
-          # KernelSU
-          KSU_BRANCH="${{ github.event.inputs.ksu_branch || 'main' }}"
-          KSU_RUN_ID="${{ github.event.inputs.ksu_run_id || '' }}"
-          if [ -n "${KSU_RUN_ID}" ]; then
-            KSU_SHA=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/actions/runs/${KSU_RUN_ID}" | jq -r '.head_sha')
-          else
-            KSU_SHA=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/commits/${KSU_BRANCH}" | jq -r '.sha')
-          fi
-
-          # KernelSU-Next
-          KSUN_BRANCH="${{ github.event.inputs.ksun_branch || 'next' }}"
-          KSUN_RUN_ID="${{ github.event.inputs.ksun_run_id || '' }}"
-          if [ -n "${KSUN_RUN_ID}" ]; then
-            KSUN_SHA=$(curl -fsSL "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/actions/runs/${KSUN_RUN_ID}" | jq -r '.head_sha')
-          else
-            KSUN_SHA=$(curl -fsSL "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/commits/${KSUN_BRANCH}" | jq -r '.sha')
-          fi
-
-          if [ -z "${KSU_SHA}" ] || [ "${KSU_SHA}" = "null" ] || [ -z "${KSUN_SHA}" ] || [ "${KSUN_SHA}" = "null" ]; then
-            echo "Failed to resolve one or both commit SHAs"
-            exit 1
-          fi
-
-          echo "ksu_sha=${KSU_SHA}" >> "$GITHUB_OUTPUT"
-          echo "ksu_short=${KSU_SHA:0:7}" >> "$GITHUB_OUTPUT"
-          echo "ksun_sha=${KSUN_SHA}" >> "$GITHUB_OUTPUT"
-          echo "ksun_short=${KSUN_SHA:0:7}" >> "$GITHUB_OUTPUT"
-          echo "KernelSU commit: ${KSU_SHA}"
-          echo "KernelSU-Next commit: ${KSUN_SHA}"
-
       - name: Clone Kernel
         run: |
           git clone --depth=1 https://github.com/cyberknight777/dragonheart_kernel_motorola_cancunf.git kernel
 
       - name: Build KSU LKM
+        if: ${{ needs.check-updates.outputs.build_ksu == 'true' }}
         run: |
           cd kernel
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${{ steps.ref.outputs.ksu_sha }}/kernel/setup.sh" | bash -s "${{ steps.ref.outputs.ksu_sha }}"
+          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${{ needs.check-updates.outputs.ksu_sha }}/kernel/setup.sh" | bash -s "${{ needs.check-updates.outputs.ksu_sha }}"
           perl -0pi -e 's/^([ \t]*)check_exports\(mod\);$/$1if (fnmatch("*kernelsu", mod->name, 0))\n$1\tcheck_exports(mod);/m' scripts/mod/modpost.c
           sed -i '/config KSU/,/help/{s/default y/default m/}' drivers/kernelsu/Kconfig
           bash kramel.sh --obj=security/ --extmod=$PWD/drivers/kernelsu
@@ -83,21 +150,33 @@ jobs:
           rm -rf KernelSU/ drivers/kernelsu
           git restore drivers/ scripts/
 
+      - name: Reuse Previous KSU LKM
+        if: ${{ needs.check-updates.outputs.build_ksu != 'true' }}
+        run: |
+          echo "No new KernelSU CI run; reusing previous kernelsu.ko"
+          curl -fL --retry 3 --retry-delay 2 "${{ needs.check-updates.outputs.prev_ksu_url }}" -o kernel/kernelsu.ko
+
       - name: Build KSUN LKM
+        if: ${{ needs.check-updates.outputs.build_ksun == 'true' }}
         run: |
           cd kernel
           sed -i 's|/out|/out2|' kramel.sh
-          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/${{ steps.ref.outputs.ksun_sha }}/kernel/setup.sh" | bash -s "${{ steps.ref.outputs.ksun_sha }}"
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/${{ needs.check-updates.outputs.ksun_sha }}/kernel/setup.sh" | bash -s "${{ needs.check-updates.outputs.ksun_sha }}"
           perl -0pi -e 's/^([ \t]*)check_exports\(mod\);$/$1if (fnmatch("*kernelsu", mod->name, 0))\n$1\tcheck_exports(mod);/m' scripts/mod/modpost.c
           sed -i '/config KSU/,/help/{s/default y/default m/}' drivers/kernelsu/Kconfig
           bash kramel.sh --obj=security/ --extmod=$PWD/drivers/kernelsu
           ./clang/bin/llvm-objcopy --strip-debug drivers/kernelsu/kernelsu.ko ./kernelsu_next.ko
-          echo "DATE=$(date -u '+%Y%m%d%I%M')" >> $GITHUB_ENV
+
+      - name: Reuse Previous KSUN LKM
+        if: ${{ needs.check-updates.outputs.build_ksun != 'true' }}
+        run: |
+          echo "No new KernelSU-Next CI run; reusing previous kernelsu_next.ko"
+          curl -fL --retry 3 --retry-delay 2 "${{ needs.check-updates.outputs.prev_ksun_url }}" -o kernel/kernelsu_next.ko
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ksu-lkm-${{ steps.ref.outputs.ksu_short }}-${{ steps.ref.outputs.ksun_short }}
+          name: ksu-lkm-${{ needs.check-updates.outputs.ksu_short }}-${{ needs.check-updates.outputs.ksun_short }}
           path: |
             kernel/kernelsu.ko
             kernel/kernelsu_next.ko
@@ -106,6 +185,6 @@ jobs:
         uses: ncipollo/release-action@v1
         with:
           artifacts: "kernel/kernelsu.ko,kernel/kernelsu_next.ko"
-          name: "KernelSU (${{ steps.ref.outputs.ksu_short }}) / KernelSU-Next (${{ steps.ref.outputs.ksun_short }}) CI LKM"
-          tag: "ksu_lkm-${{ env.DATE }}"
+          name: "KernelSU (${{ needs.check-updates.outputs.ksu_short }}) / KernelSU-Next (${{ needs.check-updates.outputs.ksun_short }}) CI LKM"
+          tag: "ksu_lkm-${{ needs.check-updates.outputs.ksu_short }}-${{ needs.check-updates.outputs.ksun_short }}"
           token: ${{ secrets.GITHUB_TOKEN }}
