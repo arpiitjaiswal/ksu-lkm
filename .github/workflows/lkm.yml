@@ -202,5 +202,7 @@ jobs:
           artifacts: "kernel/kernelsu.ko,kernel/kernelsu_next.ko"
           name: "KernelSU (${{ needs.check-updates.outputs.ksu_short }}) / KernelSU-Next (${{ needs.check-updates.outputs.ksun_short }}) CI LKM"
           tag: "ksu_lkm-${{ needs.check-updates.outputs.ksu_short }}-${{ needs.check-updates.outputs.ksun_short }}"
+          allowUpdates: true
+          replacesArtifacts: true
           makeLatest: "true"
           token: ${{ secrets.GITHUB_TOKEN }}
