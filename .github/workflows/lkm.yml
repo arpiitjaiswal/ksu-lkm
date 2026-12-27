@@ -20,7 +20,7 @@ on:
         required: false
         default: ""
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '*/5 * * * *'
 
 jobs:
   check-updates:
