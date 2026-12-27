@@ -184,13 +184,17 @@ jobs:
           echo "No new KernelSU-Next CI run; reusing previous kernelsu_next.ko"
           curl -fL --retry 3 --retry-delay 2 "${{ needs.check-updates.outputs.prev_ksun_url }}" -o kernel/kernelsu_next.ko
 
-      - name: Upload Artifacts
+      - name: Upload KernelSU Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ksu-lkm-${{ needs.check-updates.outputs.ksu_short }}-${{ needs.check-updates.outputs.ksun_short }}
-          path: |
-            kernel/kernelsu.ko
-            kernel/kernelsu_next.ko
+           name: kernelsu-${{ needs.check-updates.outputs.ksu_sha }}
+           path: out/kernelsu.ko
+
+      - name: Upload KernelSU-Next Artifact
+        uses: actions/upload-artifact@v4
+        with:
+           name: kernelsu-next-${{ needs.check-updates.outputs.ksun_sha }}
+           path: out/kernelsu_next.ko
 
       - name: Upload output to Github Releases
         uses: ncipollo/release-action@v1
